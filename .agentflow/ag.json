@@ -1,16 +1,17 @@
 {
-  "schema-version": 7,
+  "schema-version": 14,
   "switches": {
-    "target-doc": ".agentflow/devlog.md",
-    "workspace-dir": ".agentflow",
-    "cli-provider": "off",
-    "auto-reply": "on",
-    "lang": "en",
-    "streams": "ask",
-    "ask-names": "on",
-    "allow-ag": "on",
-    "metrics": "off",
-    "large-work-minutes": 120
+    "ag-dir": ".agentflow",
+    "notebook-name": "devlog.md",
+    "use-lang": "en",
+    "omit-asker": "off",
+    "omit-run": "off",
+    "omit-wip": "off",
+    "inline-reply": "off",
+    "auto-commit": "on",
+    "auto-push": "on",
+    "saving-mode": "off",
+    "save-evidence": "off"
   },
   "pipeline-roles": {
     "requirements": "better",
@@ -18,28 +19,56 @@
     "explore": "better",
     "spike": "better",
     "spec": "better",
-    "implementation": "basic",
+    "implementation": "cheap",
     "security-scan": "best",
-    "acceptance": "better",
-    "cross-check": "better",
-    "learn": "basic"
+    "acceptance": "best",
+    "learn": "cheap",
+    "threeways": "better"
+  },
+  "looper-routes": {
+    "task": {
+      "kind": "cli",
+      "provider": "codex",
+      "model-family": "magpie",
+      "executable": "/Users/howard/.local/bin/codex-magpie"
+    },
+    "repair": {
+      "kind": "cli",
+      "provider": "codex",
+      "model-family": "magpie",
+      "executable": "/Users/howard/.local/bin/codex-magpie"
+    },
+    "acceptance": {
+      "kind": "cli",
+      "provider": "codex",
+      "model-family": "magpie",
+      "executable": "/Users/howard/.local/bin/codex-magpie"
+    }
+  },
+  "looper-limits": {
+    "worker-timeout-minutes": 60
+  },
+  "model-family": {
+    "magpie": {
+      "best": "group/tier-best/high",
+      "better": "group/tier-better/high",
+      "basic": "group/tier-basic/medium",
+      "cheap": "group/tier-cheap/high"
+    },
+    "claude": {
+      "best": "claude-opus-5/high",
+      "better": "claude-opus-4-6/high",
+      "basic": "claude-sonnet-5/high",
+      "cheap": "haiku/high"
+    },
+    "openai": {
+      "best": "gpt-6-astra/medium",
+      "better": "gpt-6-1-sol/xhigh",
+      "basic": "auto/gpt-6.1-sol/low",
+      "cheap": "gpt-6-luna/high"
+    }
   },
   "external-workers": [
-    {
-      "id": "codex-default",
-      "command": [
-        "codex",
-        "exec"
-      ],
-      "priority": 3,
-      "family": "codex",
-      "tiers": {
-        "best": "gpt-6-astra/medium",
-        "better": "gpt-6.1-sol/xhigh",
-        "basic": "gpt-6.1-sol/low",
-        "cheap": "gpt-6-luna/low"
-      }
-    },
     {
       "id": "claude-default",
       "command": [
@@ -47,13 +76,16 @@
         "-p"
       ],
       "priority": 3,
-      "family": "claude",
-      "tiers": {
-        "best": "claude-opus-5-5/xhigh",
-        "better": "claude-opus-5-5/high",
-        "basic": "claude-sonnet-5-5/high",
-        "cheap": "haiku/high"
-      }
+      "model-family": "claude"
+    },
+    {
+      "id": "codex-default",
+      "command": [
+        "codex",
+        "exec"
+      ],
+      "priority": 3,
+      "model-family": "openai"
     }
   ]
 }
