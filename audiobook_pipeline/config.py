@@ -42,6 +42,9 @@ class PipelineConfig:
     sample_rate: int = 22050
     channels: int = 1
     max_seconds_per_char: float = 1.2
+    max_clipping_ratio: float = 0.001
+    max_dc_offset: float = 0.05
+    max_silence_seconds: float = 5.0
     max_mel_tokens: int = 800
     temperature: float = 1.0
     top_k: int = 30

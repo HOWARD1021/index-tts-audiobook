@@ -16,6 +16,7 @@ from .backends import (
     MLX_15,
     SynthesisBackend,
     create_backend,
+    indextts_runtime_identity,
     output_format_for,
     sampling_parameters_for,
 )
@@ -153,6 +154,7 @@ def _run_identity(
     model_dir: Path,
     project_root: Path | None,
     config: PipelineConfig,
+    runtime: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     output_format = output_format_for(backend, config)
     return {
@@ -168,6 +170,7 @@ def _run_identity(
         "prompt_sha256": sha256_file(prompt_wav),
         "model_dir": str(model_dir),
         "runtime_root": str(project_root) if backend == INDEXTTS_25 else None,
+        "runtime": runtime,
         "sampling_parameters": sampling_parameters_for(backend, config),
         "chunking": {
             "max_chunk_chars": config.max_chunk_chars,
@@ -183,6 +186,18 @@ def _run_identity(
 
 def _identity_matches(previous: dict[str, Any], identity: dict[str, Any]) -> bool:
     return all(previous.get(key) == value for key, value in identity.items())
+
+
+def _runtime_identity(
+    backend: str, project_root: Path | None
+) -> dict[str, str] | None:
+    if backend != INDEXTTS_25 or project_root is None:
+        return None
+    try:
+        return indextts_runtime_identity(project_root)
+    except RuntimeError:
+        # The backend factory raises the actionable error when rendering starts.
+        return None
 
 
 def _validated_chunk(
@@ -202,6 +217,17 @@ def _validated_chunk(
         max_seconds_per_char=max_seconds_per_char,
         text_characters=chunk.characters,
     )
+
+
+def _audio_record(validation: AudioValidation) -> dict[str, Any]:
+    return {
+        "peak_dbfs": validation.peak_dbfs,
+        "rms_dbfs": validation.rms_dbfs,
+        "clipping_ratio": validation.clipping_ratio,
+        "dc_offset": validation.dc_offset,
+        "longest_silence_seconds": validation.longest_silence_seconds,
+        "warnings": list(validation.warnings),
+    }
 
 
 def render_chapter(
@@ -253,6 +279,9 @@ def render_chapter(
         model_dir=resolved_model_dir,
         project_root=resolved_project_root,
         config=config,
+        runtime=(
+            _runtime_identity(backend, resolved_project_root) if not dry_run else None
+        ),
     )
     if dry_run:
         return output
@@ -402,6 +431,7 @@ def render_chapter(
             "wav": str(chunk_wav),
             "characters": chunk.characters,
             "duration_seconds": validation.duration_seconds,
+            "audio": _audio_record(validation),
             "sha256": sha256_file(chunk_wav),
             "status": "validated",
             "reused": reusable,
@@ -434,6 +464,7 @@ def render_chapter(
         final_wav=str(output),
         final_sha256=sha256_file(output),
         final_duration_seconds=final_validation.duration_seconds,
+        final_audio=_audio_record(final_validation),
     )
     _write_manifest(manifest_path, manifest)
     return output

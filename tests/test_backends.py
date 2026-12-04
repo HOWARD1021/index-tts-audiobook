@@ -2,12 +2,14 @@ import sys
 from types import ModuleType
 
 import numpy as np
+import pytest
 import soundfile as sf
 
 from audiobook_pipeline.backends import (
     INDEXTTS_25,
     MLX_15,
     MLX15Backend,
+    indextts_runtime_identity,
     output_format_for,
 )
 from audiobook_pipeline.config import PipelineConfig
@@ -18,6 +20,20 @@ def test_backend_output_formats_differ():
     assert output_format_for(INDEXTTS_25, config).sample_rate == 22_050
     assert output_format_for(MLX_15, config).sample_rate == 24_000
     assert output_format_for(MLX_15, config).subtype == "PCM_16"
+
+
+def test_missing_infer_v2_5_does_not_fall_back(tmp_path, monkeypatch):
+    package = tmp_path / "indextts"
+    package.mkdir()
+    (package / "__init__.py").write_text("")
+    (package / "infer_v2.py").write_text("class IndexTTS2:\n    pass\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    for name in list(sys.modules):
+        if name == "indextts" or name.startswith("indextts."):
+            monkeypatch.delitem(sys.modules, name, raising=False)
+
+    with pytest.raises(RuntimeError, match="infer_v2_5"):
+        indextts_runtime_identity(tmp_path)
 
 
 def test_mlx_model_and_speaker_conditioning_are_reused(monkeypatch, tmp_path):

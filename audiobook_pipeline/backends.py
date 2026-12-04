@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 from dataclasses import asdict, dataclass
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Protocol
 
@@ -47,6 +48,29 @@ def output_format_for(backend: str, config: PipelineConfig) -> AudioFormat:
     if backend == MLX_15:
         return AudioFormat(sample_rate=24_000)
     raise ValueError(f"unknown backend: {backend}")
+
+
+def indextts_runtime_identity(project_root: Path) -> dict[str, str]:
+    """Return the loaded IndexTTS inference module without building the model."""
+
+    if str(project_root) not in sys.path:
+        sys.path.insert(0, str(project_root))
+    try:
+        import indextts.infer_v2_5 as module
+    except ImportError as exc:
+        raise RuntimeError(
+            f"IndexTTS-2.5 runtime is unavailable under {project_root}; "
+            "expected indextts.infer_v2_5"
+        ) from exc
+    try:
+        package_version = version("indextts")
+    except PackageNotFoundError:
+        package_version = "unknown"
+    return {
+        "module": module.__name__,
+        "file": str(Path(module.__file__).resolve()),
+        "version": package_version,
+    }
 
 
 def sampling_parameters_for(backend: str, config: PipelineConfig) -> dict[str, object]:
@@ -97,13 +121,12 @@ class IndexTTS25Backend:
             sys.path.insert(0, str(project_root))
         try:
             from indextts.infer_v2_5 import IndexTTS2
-        except ImportError:
-            try:
-                from indextts.infer_v2 import IndexTTS2
-            except ImportError as exc:
-                raise RuntimeError(
-                    f"IndexTTS-2.5 runtime is unavailable under {project_root}"
-                ) from exc
+        except ImportError as exc:
+            raise RuntimeError(
+                f"IndexTTS-2.5 runtime is unavailable under {project_root}; "
+                "expected indextts.infer_v2_5"
+            ) from exc
+        self.runtime_identity = indextts_runtime_identity(project_root)
 
         self._prompt_wav = prompt_wav
         self._config = config

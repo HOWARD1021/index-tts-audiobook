@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,6 +19,37 @@ class AudioValidation:
     channels: int | None
     subtype: str | None
     errors: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+    peak_dbfs: float | None = None
+    rms_dbfs: float | None = None
+    clipping_ratio: float | None = None
+    dc_offset: float | None = None
+    longest_silence_seconds: float | None = None
+
+
+def _audio_metrics(samples: np.ndarray, sample_rate: int) -> dict[str, float]:
+    peak = float(np.max(np.abs(samples)))
+    rms = float(np.sqrt(np.mean(np.square(samples, dtype=np.float64))))
+    peak_dbfs = 20 * np.log10(peak) if peak > 0 else -120.0
+    rms_dbfs = 20 * np.log10(rms) if rms > 0 else -120.0
+    # PCM16 full scale decodes to 0.99997, so treat near-full-scale as clipping.
+    clipping_ratio = float(np.mean(np.abs(samples) >= 0.999))
+    dc_offset = float(np.mean(samples))
+    silent = np.abs(samples) < 1e-4
+    longest = current = 0
+    for value in silent:
+        if value:
+            current += 1
+            longest = max(longest, current)
+        else:
+            current = 0
+    return {
+        "peak_dbfs": float(peak_dbfs),
+        "rms_dbfs": float(rms_dbfs),
+        "clipping_ratio": clipping_ratio,
+        "dc_offset": dc_offset,
+        "longest_silence_seconds": longest / sample_rate,
+    }
 
 
 def validate_wav(
@@ -28,6 +60,9 @@ def validate_wav(
     expected_subtype: str = "PCM_16",
     max_seconds_per_char: float | None = None,
     text_characters: int | None = None,
+    max_clipping_ratio: float | None = None,
+    max_dc_offset: float = 0.05,
+    max_silence_seconds: float = 5.0,
 ) -> AudioValidation:
     """Validate a generated WAV and optionally reject duration outliers."""
 
@@ -36,6 +71,8 @@ def validate_wav(
     sample_rate = channels = None
     subtype = None
     duration = 0.0
+    metrics: dict[str, float] = {}
+    warnings: list[str] = []
     try:
         info = sf.info(path)
         sample_rate = info.samplerate
@@ -47,6 +84,21 @@ def validate_wav(
             errors.append("empty audio")
         elif not np.isfinite(samples).all():
             errors.append("audio contains non-finite samples")
+        else:
+            metrics = _audio_metrics(samples, sample_rate or 1)
+            ratio = metrics["clipping_ratio"]
+            if max_clipping_ratio is not None and ratio > max_clipping_ratio:
+                errors.append(
+                    f"clipping ratio {ratio:.4%} exceeds {max_clipping_ratio:.4%}"
+                )
+            elif ratio > 0:
+                warnings.append(f"clipping ratio {ratio:.4%}")
+            if abs(metrics["dc_offset"]) > max_dc_offset:
+                warnings.append(f"DC offset {metrics['dc_offset']:+.4f}")
+            if metrics["longest_silence_seconds"] > max_silence_seconds:
+                warnings.append(
+                    f"longest silence {metrics['longest_silence_seconds']:.1f}s"
+                )
     except (OSError, RuntimeError, ValueError) as exc:
         errors.append(f"unreadable WAV: {exc}")
 
@@ -71,6 +123,14 @@ def validate_wav(
         channels=channels,
         subtype=subtype,
         errors=tuple(errors),
+        warnings=tuple(warnings),
+        **{key: metrics.get(key) for key in (
+            "peak_dbfs",
+            "rms_dbfs",
+            "clipping_ratio",
+            "dc_offset",
+            "longest_silence_seconds",
+        )},
     )
 
 
@@ -109,6 +169,15 @@ def concatenate_wavs(
         merged.append(array)
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    sf.write(
-        output, np.concatenate(merged), expected_sample_rate, subtype=expected_subtype
-    )
+    partial = output.with_name(f"{output.stem}.partial{output.suffix}")
+    try:
+        sf.write(
+            partial,
+            np.concatenate(merged),
+            expected_sample_rate,
+            subtype=expected_subtype,
+        )
+        os.replace(partial, output)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise

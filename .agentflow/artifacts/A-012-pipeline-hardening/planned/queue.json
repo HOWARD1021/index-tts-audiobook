@@ -1,0 +1,196 @@
+{
+  "schema_version": 2,
+  "run_id": "A-012-pipeline-hardening",
+  "repo": "/Users/howard/orca/index-tts-audiobook",
+  "target_branch": "main",
+  "base_commit": "12189bfc111392e6ab011654cf7d5376016291cb",
+  "request": "request.md",
+  "request_sha256": "98a9051880b2b7c019bcc849ea84f73beb573c073f2e70d763ebcd24e47ed585",
+  "authorization": {
+    "execute": true,
+    "worktrees": true,
+    "local_commits": true
+  },
+  "checks": {
+    "pytest": {
+      "command": [
+        "uv",
+        "run",
+        "--isolated",
+        "--extra",
+        "dev",
+        "pytest",
+        "-q"
+      ],
+      "timeout_ms": 600000
+    },
+    "compileall": {
+      "command": [
+        "python3",
+        "-m",
+        "compileall",
+        "-q",
+        "audiobook_pipeline"
+      ],
+      "timeout_ms": 120000
+    },
+    "ruff": {
+      "command": [
+        "uvx",
+        "ruff",
+        "check",
+        "audiobook_pipeline",
+        "tests"
+      ],
+      "timeout_ms": 120000
+    }
+  },
+  "integration_checks": [
+    "pytest",
+    "compileall"
+  ],
+  "groups": [
+    {
+      "id": "G01",
+      "file": "group-001.md",
+      "depends_on": [],
+      "tasks": [
+        {
+          "id": "T01",
+          "allowed_paths": [
+            "audiobook_pipeline/backends.py",
+            "audiobook_pipeline/runner.py",
+            "tests/test_backends.py",
+            "tests/test_runner.py"
+          ],
+          "checks": [
+            "pytest"
+          ]
+        },
+        {
+          "id": "T02",
+          "allowed_paths": [
+            "audiobook_pipeline/audio.py",
+            "audiobook_pipeline/runner.py",
+            "audiobook_pipeline/cli.py",
+            "audiobook_pipeline/config.py",
+            "config/default.toml",
+            "tests/test_audio.py",
+            "tests/test_runner.py",
+            "tests/test_cli.py"
+          ],
+          "checks": [
+            "pytest"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "G02",
+      "file": "group-002.md",
+      "depends_on": [
+        "G01"
+      ],
+      "tasks": [
+        {
+          "id": "T03",
+          "allowed_paths": [
+            "audiobook_pipeline/runner.py",
+            "audiobook_pipeline/config.py",
+            "tests/test_runner.py",
+            "tests/test_config.py"
+          ],
+          "checks": [
+            "pytest"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "G03",
+      "file": "group-003.md",
+      "depends_on": [
+        "G02"
+      ],
+      "tasks": [
+        {
+          "id": "T04",
+          "allowed_paths": [
+            "audiobook_pipeline/cli.py",
+            "audiobook_pipeline/runner.py",
+            "tests/test_cli.py",
+            "tests/test_runner.py"
+          ],
+          "checks": [
+            "pytest"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "G04",
+      "file": "group-004.md",
+      "depends_on": [
+        "G03"
+      ],
+      "tasks": [
+        {
+          "id": "T05",
+          "allowed_paths": [
+            "audiobook_pipeline/audio.py",
+            "audiobook_pipeline/cli.py",
+            "audiobook_pipeline/audition.py",
+            "tests/test_audio.py",
+            "tests/test_cli.py",
+            "tests/test_audition.py"
+          ],
+          "checks": [
+            "pytest"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "G05",
+      "file": "group-005.md",
+      "depends_on": [
+        "G04"
+      ],
+      "tasks": [
+        {
+          "id": "T06",
+          "allowed_paths": [
+            "audiobook_pipeline/publish.py",
+            "audiobook_pipeline/cli.py",
+            "tests/test_publish.py",
+            "tests/test_cli.py"
+          ],
+          "checks": [
+            "pytest"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "G06",
+      "file": "group-006.md",
+      "depends_on": [],
+      "tasks": [
+        {
+          "id": "T07",
+          "allowed_paths": [
+            "notebooks/colab_indextts_render.ipynb",
+            "notebooks/colab_quick_runner.ipynb",
+            "scripts/colab_run.py",
+            ".github/workflows/ci.yml",
+            "pyproject.toml"
+          ],
+          "checks": [
+            "pytest",
+            "ruff"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,7 +1,8 @@
 import numpy as np
+import pytest
 import soundfile as sf
 
-from audiobook_pipeline.audio import validate_wav
+from audiobook_pipeline.audio import concatenate_wavs, validate_wav
 
 
 def test_valid_pcm16_mono_wav_passes(tmp_path):
@@ -36,3 +37,38 @@ def test_wrong_format_fails(tmp_path):
     assert not result.ok
     assert "sample rate 16000 != 22050" in result.errors
     assert "channels 2 != 1" in result.errors
+
+
+def test_clipping_fails_when_threshold_is_enforced(tmp_path):
+    path = tmp_path / "clipped.wav"
+    sf.write(path, np.ones(22050, dtype=np.float32), 22050, subtype="PCM_16")
+    result = validate_wav(path, max_clipping_ratio=0.001)
+    assert not result.ok
+    assert any("clipping ratio" in error for error in result.errors)
+    assert result.clipping_ratio == pytest.approx(1.0)
+
+
+def test_clean_audio_reports_metrics(tmp_path):
+    path = tmp_path / "clean.wav"
+    tone = 0.5 * np.sin(2 * np.pi * 220 * np.arange(22050) / 22050)
+    sf.write(path, tone.astype(np.float32), 22050, subtype="PCM_16")
+    result = validate_wav(path, max_clipping_ratio=0.001)
+    assert result.ok
+    assert result.peak_dbfs == pytest.approx(-6.02, abs=0.2)
+    assert result.clipping_ratio == 0.0
+
+
+def test_concatenate_does_not_leave_partial_on_failure(tmp_path, monkeypatch):
+    first = tmp_path / "first.wav"
+    sf.write(first, np.zeros(2205, dtype=np.float32), 22050, subtype="PCM_16")
+    output = tmp_path / "final.wav"
+
+    def failing_write(path, *args, **kwargs):
+        path.write_bytes(b"partial")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(sf, "write", failing_write)
+    with pytest.raises(OSError):
+        concatenate_wavs([first], output)
+    assert not output.exists()
+    assert not (tmp_path / "final.partial.wav").exists()

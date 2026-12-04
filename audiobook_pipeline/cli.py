@@ -81,6 +81,9 @@ def main(argv: list[str] | None = None) -> int:
             if args.text_chars
             else None,
             text_characters=args.text_chars,
+            max_clipping_ratio=config.max_clipping_ratio,
+            max_dc_offset=config.max_dc_offset,
+            max_silence_seconds=config.max_silence_seconds,
         )
         print(json.dumps(result.__dict__, ensure_ascii=False, indent=2))
         return 0 if result.ok else 1
