@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -146,6 +147,13 @@ def _write_manifest(path: Path, manifest: dict[str, Any]) -> None:
     os.replace(temporary, path)
 
 
+def _sync_file(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    partial = destination.with_name(f"{destination.name}.partial")
+    shutil.copyfile(source, partial)
+    os.replace(partial, destination)
+
+
 def _run_identity(
     *,
     backend: str,
@@ -169,6 +177,7 @@ def _run_identity(
         "prompt_wav": str(prompt_wav),
         "prompt_sha256": sha256_file(prompt_wav),
         "model_dir": str(model_dir),
+        "model_identity": _model_identity(model_dir),
         "runtime_root": str(project_root) if backend == INDEXTTS_25 else None,
         "runtime": runtime,
         "sampling_parameters": sampling_parameters_for(backend, config),
@@ -178,14 +187,53 @@ def _run_identity(
             "render_local_emotion": config.render_local_emotion,
             "inter_chunk_pause_ms": config.inter_chunk_pause_ms,
             "emotion_span_pause_ms": config.emotion_span_pause_ms,
+        },
+        "validation": {
             "max_seconds_per_char": config.max_seconds_per_char,
+            "max_clipping_ratio": config.max_clipping_ratio,
+            "max_dc_offset": config.max_dc_offset,
+            "max_silence_seconds": config.max_silence_seconds,
         },
         "output_format": output_format.as_dict(),
     }
 
 
+def _model_identity(model_dir: Path) -> dict[str, Any]:
+    files = sorted(
+        path
+        for path in model_dir.iterdir()
+        if path.is_file() and path.suffix in {".yaml", ".pth", ".pt"}
+    ) if model_dir.is_dir() else []
+    manifest = "\n".join(f"{path.name}:{path.stat().st_size}" for path in files)
+    config = model_dir / "config.yaml"
+    return {
+        "manifest_sha256": sha256_text(manifest),
+        "config_sha256": sha256_file(config) if config.is_file() else None,
+    }
+
+
+def _generation_chunking(chunking: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: value
+        for key, value in chunking.items()
+        if key != "max_seconds_per_char"
+    }
+
+
 def _identity_matches(previous: dict[str, Any], identity: dict[str, Any]) -> bool:
-    return all(previous.get(key) == value for key, value in identity.items())
+    for key, value in identity.items():
+        if key == "validation":
+            continue
+        if key == "chunking":
+            if _generation_chunking(previous.get(key) or {}) != _generation_chunking(value):
+                return False
+            continue
+        if key == "model_identity" and "model_identity" not in previous:
+            # Legacy manifests predate model identity; keep their resume valid.
+            continue
+        if previous.get(key) != value:
+            return False
+    return True
 
 
 def _runtime_identity(
@@ -241,6 +289,7 @@ def render_chapter(
     model_dir: str | Path | None = None,
     dry_run: bool = False,
     backend_factory: BackendFactory = create_backend,
+    sync_dir: str | Path | None = None,
 ) -> Path:
     """Render one chapter while sharing resume, validation, and manifest logic."""
 
@@ -249,6 +298,7 @@ def render_chapter(
 
     script = Path(script).expanduser().resolve()
     output = Path(output).expanduser().resolve()
+    sync_root = Path(sync_dir).expanduser().resolve() if sync_dir else None
     prompt_wav = Path(prompt_wav).expanduser().resolve()
     resolved_project_root = (
         Path(project_root).expanduser().resolve() if project_root is not None else None
@@ -438,6 +488,9 @@ def render_chapter(
         }
         manifest["chunks"].append(record)
         _write_manifest(manifest_path, manifest)
+        if sync_root is not None:
+            _sync_file(chunk_wav, sync_root / "chunks" / chunk_wav.name)
+            _sync_file(manifest_path, sync_root / manifest_path.name)
         wavs.append(chunk_wav)
 
     concatenate_wavs(
@@ -467,4 +520,52 @@ def render_chapter(
         final_audio=_audio_record(final_validation),
     )
     _write_manifest(manifest_path, manifest)
+    if sync_root is not None:
+        _sync_file(output, sync_root / output.name)
+        _sync_file(manifest_path, sync_root / manifest_path.name)
     return output
+
+
+def render_batch(
+    scripts: list[str | Path],
+    output_dir: str | Path,
+    *,
+    backend: str = INDEXTTS_25,
+    project_root: str | Path | None = None,
+    prompt_wav: str | Path,
+    config: PipelineConfig,
+    model_dir: str | Path | None = None,
+    sync_dir: str | Path | None = None,
+    backend_factory: BackendFactory = create_backend,
+) -> list[Path]:
+    """Render several chapters with one backend session and fail fast."""
+
+    if not scripts:
+        raise ValueError("at least one script is required")
+    artifacts = Path(output_dir).expanduser().resolve()
+    artifacts.mkdir(parents=True, exist_ok=True)
+    cache: dict[str, SynthesisBackend] = {}
+
+    def factory(*args, **kwargs) -> SynthesisBackend:
+        if "session" not in cache:
+            cache["session"] = backend_factory(*args, **kwargs)
+        return cache["session"]
+
+    outputs = []
+    for script in scripts:
+        script = Path(script).expanduser().resolve()
+        output = artifacts / f"{script.stem}.wav"
+        outputs.append(
+            render_chapter(
+                script,
+                output,
+                backend=backend,
+                project_root=project_root,
+                prompt_wav=prompt_wav,
+                config=config,
+                model_dir=model_dir,
+                backend_factory=factory,
+                sync_dir=sync_dir,
+            )
+        )
+    return outputs

@@ -5,7 +5,7 @@ import pytest
 import soundfile as sf
 
 from audiobook_pipeline.config import PipelineConfig
-from audiobook_pipeline.runner import plan_chapter, render_chapter
+from audiobook_pipeline.runner import plan_chapter, render_batch, render_chapter
 
 
 class FakeBackend:
@@ -114,6 +114,66 @@ def test_manifest_identity_change_prevents_stale_chunk_reuse(tmp_path):
         backend_factory=lambda *args, **kwargs: FakeBackend(24_000, second_calls),
     )
     assert len(second_calls) == 2
+
+
+def test_validation_threshold_change_keeps_chunk_reuse(tmp_path):
+    script, prompt, model = fixture_inputs(tmp_path)
+    output = tmp_path / "chapter.wav"
+    first_calls = []
+
+    render_chapter(
+        script,
+        output,
+        backend="mlx-1.5",
+        prompt_wav=prompt,
+        model_dir=model,
+        config=PipelineConfig(max_seconds_per_char=0.8),
+        backend_factory=lambda *args, **kwargs: FakeBackend(24_000, first_calls),
+    )
+    assert len(first_calls) == 2
+
+    def must_not_load(*args, **kwargs):
+        raise AssertionError("validation-only change must not reload the backend")
+
+    render_chapter(
+        script,
+        output,
+        backend="mlx-1.5",
+        prompt_wav=prompt,
+        model_dir=model,
+        config=PipelineConfig(max_seconds_per_char=1.2),
+        backend_factory=must_not_load,
+    )
+
+
+def test_render_batch_loads_backend_once_and_syncs(tmp_path):
+    script, prompt, model = fixture_inputs(tmp_path)
+    second = tmp_path / "second.md"
+    second.write_text("第三段。", encoding="utf-8")
+    factory_calls = []
+    synthesis_calls = []
+
+    def factory(*args, **kwargs):
+        factory_calls.append(kwargs)
+        return FakeBackend(24_000, synthesis_calls)
+
+    outputs = render_batch(
+        [script, second],
+        tmp_path / "out",
+        backend="mlx-1.5",
+        prompt_wav=prompt,
+        model_dir=model,
+        config=PipelineConfig(),
+        backend_factory=factory,
+        sync_dir=tmp_path / "sync",
+    )
+
+    assert len(factory_calls) == 1
+    assert len(outputs) == 2
+    assert len(synthesis_calls) == 3
+    assert (tmp_path / "sync" / "chapter.wav").is_file()
+    assert (tmp_path / "sync" / "second.wav").is_file()
+    assert list((tmp_path / "sync" / "chunks").glob("*.wav"))
 
 
 def test_model_change_invalidates_chunks_and_speaker_cache(tmp_path):
