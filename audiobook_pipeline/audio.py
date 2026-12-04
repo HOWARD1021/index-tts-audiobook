@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -178,6 +179,37 @@ def concatenate_wavs(
             subtype=expected_subtype,
         )
         os.replace(partial, output)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+
+
+def normalize_wav(
+    path: str | Path,
+    *,
+    target_lufs: float = -16.0,
+    true_peak_dbfs: float = -1.0,
+    sample_rate: int = 22050,
+) -> None:
+    """Normalize to EBU R128 and limit true peak, replacing the file atomically."""
+
+    path = Path(path)
+    partial = path.with_name(f"{path.stem}.normalized{path.suffix}")
+    limit = 10 ** (true_peak_dbfs / 20)
+    filter_chain = (
+        f"loudnorm=I={target_lufs}:TP={true_peak_dbfs}:LRA=11,"
+        f"alimiter=limit={limit:.6f}"
+    )
+    try:
+        subprocess.run(
+            [
+                "ffmpeg", "-v", "error", "-y", "-i", str(path),
+                "-af", filter_chain, "-ar", str(sample_rate), "-ac", "1",
+                "-c:a", "pcm_s16le", str(partial),
+            ],
+            check=True,
+        )
+        os.replace(partial, path)
     except BaseException:
         partial.unlink(missing_ok=True)
         raise

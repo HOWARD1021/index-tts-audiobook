@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,9 +11,10 @@ from pathlib import Path
 os.environ.setdefault("USE_TF", "0")
 os.environ.setdefault("TF_ENABLE_ONEDNN_OPTS", "0")
 
-from .audio import validate_wav
+from .audio import normalize_wav, validate_wav
 from .backends import BACKEND_NAMES, INDEXTTS_25, output_format_for
 from .config import load_config, with_overrides
+from .audition import audition
 from .runner import plan_chapter, render_batch, render_chapter
 from .text import prepare_file
 
@@ -51,6 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
     render.add_argument("--model-dir")
     render.add_argument("--device")
     render.add_argument("--dry-run", action="store_true")
+    render.add_argument("--normalize", action="store_true")
 
     batch = subparsers.add_parser(
         "render-batch", help="render several chapters with one model load"
@@ -65,8 +68,49 @@ def build_parser() -> argparse.ArgumentParser:
     batch.add_argument("--model-dir")
     batch.add_argument("--device")
     batch.add_argument("--sync-dir")
+    batch.add_argument("--normalize", action="store_true")
+
+    voice_test = subparsers.add_parser("audition", help="compare speaker references")
+    voice_test.add_argument("--script", required=True)
+    voice_test.add_argument("--voice", action="append", required=True)
+    voice_test.add_argument("--output-dir", required=True)
+    voice_test.add_argument("--backend", choices=BACKEND_NAMES, default=INDEXTTS_25)
+    voice_test.add_argument("--project-root")
+    voice_test.add_argument("--model-dir")
+    voice_test.add_argument("--config")
 
     return parser
+
+
+def _normalize_output(path: Path, backend: str, config) -> None:
+    normalize_wav(path)
+    fmt = output_format_for(backend, config)
+    result = validate_wav(
+        path,
+        expected_sample_rate=fmt.sample_rate,
+        expected_channels=fmt.channels,
+        expected_subtype=fmt.subtype,
+        max_clipping_ratio=config.max_clipping_ratio,
+    )
+    manifest = path.with_suffix(".manifest.json")
+    if manifest.is_file():
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        data["normalized"] = True
+        data["final_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        data["final_audio"] = {
+            "peak_dbfs": result.peak_dbfs,
+            "rms_dbfs": result.rms_dbfs,
+            "clipping_ratio": result.clipping_ratio,
+            "dc_offset": result.dc_offset,
+            "longest_silence_seconds": result.longest_silence_seconds,
+            "warnings": list(result.warnings),
+        }
+        manifest.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+    print(json.dumps(result.__dict__, ensure_ascii=False, indent=2))
+    if not result.ok:
+        raise SystemExit("normalized audio failed validation")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -130,6 +174,10 @@ def main(argv: list[str] | None = None) -> int:
                     indent=2,
                 )
             )
+        elif args.normalize:
+            _normalize_output(
+                Path(args.output).expanduser().resolve(), args.backend, config
+            )
         return 0
 
     if args.command == "render-batch":
@@ -148,6 +196,9 @@ def main(argv: list[str] | None = None) -> int:
             model_dir=args.model_dir,
             sync_dir=args.sync_dir,
         )
+        if args.normalize:
+            for output in outputs:
+                _normalize_output(output, args.backend, config)
         print(
             json.dumps(
                 {"chapters": len(outputs), "outputs": [str(path) for path in outputs]},
@@ -156,5 +207,18 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         return 0
+
+    if args.command == "audition":
+        results = audition(
+            args.script,
+            args.voice,
+            args.output_dir,
+            backend=args.backend,
+            project_root=args.project_root,
+            model_dir=args.model_dir,
+            config=config,
+        )
+        print(json.dumps(results, ensure_ascii=False, indent=2))
+        return 0 if all(item["ok"] for item in results) else 1
 
     return 2

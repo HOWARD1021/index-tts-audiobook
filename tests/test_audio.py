@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from audiobook_pipeline.audio import concatenate_wavs, validate_wav
+from audiobook_pipeline.audio import concatenate_wavs, normalize_wav, validate_wav
 
 
 def test_valid_pcm16_mono_wav_passes(tmp_path):
@@ -72,3 +72,14 @@ def test_concatenate_does_not_leave_partial_on_failure(tmp_path, monkeypatch):
         concatenate_wavs([first], output)
     assert not output.exists()
     assert not (tmp_path / "final.partial.wav").exists()
+
+
+def test_normalize_limits_peak_and_loudness(tmp_path):
+    path = tmp_path / "quiet.wav"
+    tone = 0.02 * np.sin(2 * np.pi * 220 * np.arange(22050) / 22050)
+    sf.write(path, tone.astype(np.float32), 22050, subtype="PCM_16")
+    normalize_wav(path)
+    result = validate_wav(path, max_clipping_ratio=0.001)
+    assert result.ok
+    assert result.peak_dbfs is not None and result.peak_dbfs <= -0.9
+    assert result.rms_dbfs is not None and result.rms_dbfs > -30
