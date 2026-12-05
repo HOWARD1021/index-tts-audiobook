@@ -21,9 +21,10 @@ class FakeBackend:
         chunk_index,
         emotion_vector=None,
         emotion_alpha=None,
+        duration_factor=None,
     ):
         self.calls.append(
-            (chunk_index, text, emotion_vector, emotion_alpha)
+            (chunk_index, text, emotion_vector, emotion_alpha, duration_factor)
         )
         sf.write(
             output, np.zeros(self.sample_rate // 10), self.sample_rate, subtype="PCM_16"
@@ -174,6 +175,31 @@ def test_render_batch_loads_backend_once_and_syncs(tmp_path):
     assert (tmp_path / "sync" / "chapter.wav").is_file()
     assert (tmp_path / "sync" / "second.wav").is_file()
     assert list((tmp_path / "sync" / "chunks").glob("*.wav"))
+
+
+def test_emotion_plan_overrides_vector_and_speed(tmp_path):
+    script, prompt, model = fixture_inputs(tmp_path)
+    calls = []
+    plan = {
+        "1": {
+            "vector": [0.5, 0, 0, 0, 0, 0, 0.2, 0.05],
+            "alpha": 1.0,
+            "speed": 1.1,
+        }
+    }
+    render_chapter(
+        script,
+        tmp_path / "chapter.wav",
+        backend="mlx-1.5",
+        prompt_wav=prompt,
+        model_dir=model,
+        config=PipelineConfig(),
+        backend_factory=lambda *args, **kwargs: FakeBackend(24_000, calls),
+        emotion_plan=plan,
+    )
+    first = calls[0]
+    assert first[2] == (0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.05)
+    assert first[4] == pytest.approx(1 / 1.1)
 
 
 def test_model_change_invalidates_chunks_and_speaker_cache(tmp_path):

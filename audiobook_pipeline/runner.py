@@ -163,6 +163,7 @@ def _run_identity(
     project_root: Path | None,
     config: PipelineConfig,
     runtime: dict[str, str] | None = None,
+    emotion_plan: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     output_format = output_format_for(backend, config)
     return {
@@ -180,6 +181,11 @@ def _run_identity(
         "model_identity": _model_identity(model_dir),
         "runtime_root": str(project_root) if backend == INDEXTTS_25 else None,
         "runtime": runtime,
+        "emotion_plan_sha256": (
+            sha256_text(json.dumps(emotion_plan, sort_keys=True))
+            if emotion_plan
+            else None
+        ),
         "sampling_parameters": sampling_parameters_for(backend, config),
         "chunking": {
             "max_chunk_chars": config.max_chunk_chars,
@@ -290,6 +296,7 @@ def render_chapter(
     dry_run: bool = False,
     backend_factory: BackendFactory = create_backend,
     sync_dir: str | Path | None = None,
+    emotion_plan: dict[str, Any] | None = None,
 ) -> Path:
     """Render one chapter while sharing resume, validation, and manifest logic."""
 
@@ -332,6 +339,7 @@ def render_chapter(
         runtime=(
             _runtime_identity(backend, resolved_project_root) if not dry_run else None
         ),
+        emotion_plan=emotion_plan,
     )
     if dry_run:
         return output
@@ -410,13 +418,22 @@ def render_chapter(
                     config=config,
                 )
             partial_wav = chunk_wav.with_name(f"{chunk_wav.stem}.partial.wav")
-            if not chunk.has_local_emotion:
+            plan_entry = (emotion_plan or {}).get(str(chunk.index)) or {}
+            if not chunk.has_local_emotion or plan_entry:
+                vector = (
+                    tuple(plan_entry["vector"])
+                    if "vector" in plan_entry
+                    else config.emotion.vector
+                )
+                alpha = plan_entry.get("alpha", config.emotion.alpha)
+                speed = plan_entry.get("speed")
                 session.synthesize(
                     chunk.text,
                     partial_wav,
                     chunk_index=chunk.index,
-                    emotion_vector=config.emotion.vector,
-                    emotion_alpha=config.emotion.alpha,
+                    emotion_vector=vector,
+                    emotion_alpha=alpha,
+                    duration_factor=(1.0 / speed) if speed else None,
                 )
             else:
                 span_root = chunk_root / "spans" / f"{chunk.index:04d}"
@@ -537,6 +554,7 @@ def render_batch(
     model_dir: str | Path | None = None,
     sync_dir: str | Path | None = None,
     backend_factory: BackendFactory = create_backend,
+    emotion_plan: dict[str, Any] | None = None,
 ) -> list[Path]:
     """Render several chapters with one backend session and fail fast."""
 
@@ -566,6 +584,7 @@ def render_batch(
                 model_dir=model_dir,
                 backend_factory=factory,
                 sync_dir=sync_dir,
+                emotion_plan=emotion_plan,
             )
         )
     return outputs

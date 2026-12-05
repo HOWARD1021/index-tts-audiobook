@@ -55,6 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
     render.add_argument("--device")
     render.add_argument("--dry-run", action="store_true")
     render.add_argument("--normalize", action="store_true")
+    render.add_argument("--emotion-plan")
 
     batch = subparsers.add_parser(
         "render-batch", help="render several chapters with one model load"
@@ -70,6 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
     batch.add_argument("--device")
     batch.add_argument("--sync-dir")
     batch.add_argument("--normalize", action="store_true")
+    batch.add_argument("--emotion-plan")
 
     voice_test = subparsers.add_parser("audition", help="compare speaker references")
     voice_test.add_argument("--script", required=True)
@@ -127,6 +129,22 @@ def _normalize_output(path: Path, backend: str, config) -> None:
     print(json.dumps(result.__dict__, ensure_ascii=False, indent=2))
     if not result.ok:
         raise SystemExit("normalized audio failed validation")
+
+
+def _load_emotion_plan(path: str | None) -> dict | None:
+    if not path:
+        return None
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    for key, entry in data.items():
+        if not key.isdigit() or not isinstance(entry, dict):
+            continue
+        vector = entry.get("vector")
+        if vector is not None and len(vector) != 8:
+            raise SystemExit(f"emotion plan chunk {key}: vector must have 8 values")
+        speed = entry.get("speed")
+        if speed is not None and not 0.75 <= float(speed) <= 1.3:
+            raise SystemExit(f"emotion plan chunk {key}: speed outside 0.75-1.3")
+    return data
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -194,6 +212,7 @@ def main(argv: list[str] | None = None) -> int:
             config=config,
             model_dir=args.model_dir,
             dry_run=args.dry_run,
+            emotion_plan=_load_emotion_plan(args.emotion_plan),
         )
         if args.dry_run:
             print(
@@ -231,6 +250,7 @@ def main(argv: list[str] | None = None) -> int:
             config=config,
             model_dir=args.model_dir,
             sync_dir=args.sync_dir,
+            emotion_plan=_load_emotion_plan(args.emotion_plan),
         )
         if args.normalize:
             for output in outputs:

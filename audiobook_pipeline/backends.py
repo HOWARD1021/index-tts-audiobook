@@ -38,6 +38,7 @@ class SynthesisBackend(Protocol):
         chunk_index: int,
         emotion_vector: tuple[float, ...] | None = None,
         emotion_alpha: float | None = None,
+        duration_factor: float | None = None,
     ) -> None:
         """Synthesize one text chunk to ``output``."""
 
@@ -210,6 +211,7 @@ class IndexTTS25Backend:
         chunk_index: int,
         emotion_vector: tuple[float, ...] | None = None,
         emotion_alpha: float | None = None,
+        duration_factor: float | None = None,
     ) -> None:
         config = self._config
         self._model.infer(
@@ -226,7 +228,7 @@ class IndexTTS25Backend:
             use_random=config.use_random,
             interval_silence=config.interval_silence_ms,
             max_text_tokens_per_segment=config.max_text_tokens_per_segment,
-            duration_factor=1.0,
+            duration_factor=duration_factor or 1.0,
             text_normalization=config.text_normalization,
         )
 
@@ -267,6 +269,7 @@ class MLX15Backend:
         chunk_index: int,
         emotion_vector: tuple[float, ...] | None = None,
         emotion_alpha: float | None = None,
+        duration_factor: float | None = None,
     ) -> None:
         config = self._config
         audio = self._model.generate(
@@ -280,7 +283,7 @@ class MLX15Backend:
             top_p=config.top_p,
             repetition_penalty=config.repetition_penalty,
             seed=config.seed + chunk_index - 1,
-            speed=config.speed,
+            speed=config.speed / (duration_factor or 1.0),
         )
         self._model.save_audio(audio, output)
 
