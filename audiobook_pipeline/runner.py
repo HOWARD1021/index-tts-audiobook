@@ -138,6 +138,12 @@ def plan_chapter(script: str | Path, config: PipelineConfig) -> list[dict[str, A
     ]
 
 
+def plan_chunks(script: str | Path, config: PipelineConfig) -> list[PreparedChunk]:
+    """Expose prepared chunks for emotion-planning without loading a model."""
+
+    return _prepare_chunks(script, config)
+
+
 def _write_manifest(path: Path, manifest: dict[str, Any]) -> None:
     temporary = path.with_name(f"{path.name}.partial")
     temporary.write_text(
@@ -419,6 +425,13 @@ def render_chapter(
                 )
             partial_wav = chunk_wav.with_name(f"{chunk_wav.stem}.partial.wav")
             plan_entry = (emotion_plan or {}).get(str(chunk.index)) or {}
+            if (
+                plan_entry.get("text_sha256")
+                and plan_entry["text_sha256"] != sha256_text(chunk.text)
+            ):
+                raise RuntimeError(
+                    f"emotion plan chunk {chunk.index} does not match the script text"
+                )
             if not chunk.has_local_emotion or plan_entry:
                 vector = (
                     tuple(plan_entry["vector"])
@@ -555,6 +568,7 @@ def render_batch(
     sync_dir: str | Path | None = None,
     backend_factory: BackendFactory = create_backend,
     emotion_plan: dict[str, Any] | None = None,
+    emotion_plans: list[dict[str, Any] | None] | None = None,
 ) -> list[Path]:
     """Render several chapters with one backend session and fail fast."""
 
@@ -570,9 +584,14 @@ def render_batch(
         return cache["session"]
 
     outputs = []
-    for script in scripts:
+    for position, script in enumerate(scripts):
         script = Path(script).expanduser().resolve()
         output = artifacts / f"{script.stem}.wav"
+        chapter_plan = (
+            emotion_plans[position]
+            if emotion_plans is not None
+            else emotion_plan
+        )
         outputs.append(
             render_chapter(
                 script,
@@ -584,7 +603,7 @@ def render_batch(
                 model_dir=model_dir,
                 backend_factory=factory,
                 sync_dir=sync_dir,
-                emotion_plan=emotion_plan,
+                emotion_plan=chapter_plan,
             )
         )
     return outputs

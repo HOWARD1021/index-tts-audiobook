@@ -13,6 +13,7 @@ os.environ.setdefault("TF_ENABLE_ONEDNN_OPTS", "0")
 
 from .audio import normalize_wav, validate_wav
 from .audition import audition
+from .emotion import build_emotion_plan
 from .backends import BACKEND_NAMES, INDEXTTS_25, output_format_for
 from .config import load_config, with_overrides
 from .publish import PublishError, publish
@@ -82,6 +83,11 @@ def build_parser() -> argparse.ArgumentParser:
     voice_test.add_argument("--model-dir")
     voice_test.add_argument("--config")
 
+    emotion = subparsers.add_parser("emotion-plan", help="generate a per-chunk emotion plan")
+    emotion.add_argument("--script", required=True)
+    emotion.add_argument("--output", required=True)
+    emotion.add_argument("--config")
+
     publish_parser = subparsers.add_parser(
         "publish", help="package and optionally upload a podcast episode"
     )
@@ -131,9 +137,11 @@ def _normalize_output(path: Path, backend: str, config) -> None:
         raise SystemExit("normalized audio failed validation")
 
 
-def _load_emotion_plan(path: str | None) -> dict | None:
+def _load_emotion_plan(path: str | None, script: str, config) -> dict | None:
     if not path:
         return None
+    if path == "auto":
+        return build_emotion_plan(script, config)
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     for key, entry in data.items():
         if not key.isdigit() or not isinstance(entry, dict):
@@ -212,8 +220,13 @@ def main(argv: list[str] | None = None) -> int:
             config=config,
             model_dir=args.model_dir,
             dry_run=args.dry_run,
-            emotion_plan=_load_emotion_plan(args.emotion_plan),
+            emotion_plan=_load_emotion_plan(args.emotion_plan, args.script, config),
         )
+        if not args.dry_run and args.emotion_plan == "auto":
+            plan = build_emotion_plan(args.script, config)
+            Path(args.output).with_suffix(".emotion-plan.json").write_text(
+                json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            )
         if args.dry_run:
             print(
                 json.dumps(
@@ -241,6 +254,11 @@ def main(argv: list[str] | None = None) -> int:
         scripts = sorted(Path(args.script_dir).expanduser().glob(args.pattern))
         if not scripts:
             raise SystemExit(f"no scripts matched {args.pattern} in {args.script_dir}")
+        auto_plans = (
+            [build_emotion_plan(script, config) for script in scripts]
+            if args.emotion_plan == "auto"
+            else None
+        )
         outputs = render_batch(
             scripts,
             args.output_dir,
@@ -250,8 +268,19 @@ def main(argv: list[str] | None = None) -> int:
             config=config,
             model_dir=args.model_dir,
             sync_dir=args.sync_dir,
-            emotion_plan=_load_emotion_plan(args.emotion_plan),
+            emotion_plan=(
+                None
+                if auto_plans
+                else _load_emotion_plan(args.emotion_plan, scripts[0], config)
+            ),
+            emotion_plans=auto_plans,
         )
+        if auto_plans:
+            for plan, output in zip(auto_plans, outputs):
+                output.with_suffix(".emotion-plan.json").write_text(
+                    json.dumps(plan, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
         if args.normalize:
             for output in outputs:
                 _normalize_output(output, args.backend, config)
@@ -262,6 +291,14 @@ def main(argv: list[str] | None = None) -> int:
                 indent=2,
             )
         )
+        return 0
+
+    if args.command == "emotion-plan":
+        plan = build_emotion_plan(args.script, config)
+        Path(args.output).write_text(
+            json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        print(json.dumps({"chunks": len(plan), "output": args.output}, indent=2))
         return 0
 
     if args.command == "audition":
