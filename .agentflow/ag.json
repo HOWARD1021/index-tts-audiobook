@@ -40,9 +40,9 @@
     },
     "acceptance": {
       "kind": "cli",
-      "provider": "claude",
-      "model-family": "claude",
-      "executable": "/Users/howard/.local/bin/claude"
+      "provider": "codex",
+      "model-family": "magpie",
+      "executable": "/Users/howard/.local/bin/codex-magpie"
     }
   },
   "looper-limits": {
