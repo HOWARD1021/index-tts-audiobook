@@ -82,6 +82,7 @@ def build_parser() -> argparse.ArgumentParser:
     voice_test.add_argument("--project-root")
     voice_test.add_argument("--model-dir")
     voice_test.add_argument("--config")
+    voice_test.add_argument("--device")
 
     emotion = subparsers.add_parser("emotion-plan", help="generate a per-chunk emotion plan")
     emotion.add_argument("--script", required=True)
@@ -302,6 +303,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "audition":
+        if args.device:
+            config = with_overrides(config, device=args.device)
         results = audition(
             args.script,
             args.voice,
