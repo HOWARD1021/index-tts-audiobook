@@ -12,9 +12,10 @@ os.environ.setdefault("USE_TF", "0")
 os.environ.setdefault("TF_ENABLE_ONEDNN_OPTS", "0")
 
 from .audio import normalize_wav, validate_wav
+from .audition import audition
 from .backends import BACKEND_NAMES, INDEXTTS_25, output_format_for
 from .config import load_config, with_overrides
-from .audition import audition
+from .publish import PublishError, publish
 from .runner import plan_chapter, render_batch, render_chapter
 from .text import prepare_file
 
@@ -79,6 +80,21 @@ def build_parser() -> argparse.ArgumentParser:
     voice_test.add_argument("--model-dir")
     voice_test.add_argument("--config")
 
+    publish_parser = subparsers.add_parser(
+        "publish", help="package and optionally upload a podcast episode"
+    )
+    publish_parser.add_argument("--audio", required=True)
+    publish_parser.add_argument("--title", required=True)
+    publish_parser.add_argument("--author", required=True)
+    publish_parser.add_argument("--desc", required=True, dest="description")
+    publish_parser.add_argument("--cover", required=True)
+    publish_parser.add_argument("--bucket", default="")
+    publish_parser.add_argument("--prefix", required=True)
+    publish_parser.add_argument("--public-base", required=True)
+    publish_parser.add_argument("--bitrate", type=int, default=64)
+    publish_parser.add_argument("--skip-upload", action="store_true")
+    publish_parser.add_argument("--force", action="store_true")
+
     return parser
 
 
@@ -117,6 +133,26 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "prepare":
         prepare_file(args.input, args.output, remove_headings=not args.keep_headings)
+        return 0
+
+    if args.command == "publish":
+        try:
+            published = publish(
+                audio=args.audio,
+                title=args.title,
+                author=args.author,
+                description=args.description,
+                cover=args.cover,
+                bucket=args.bucket,
+                prefix=args.prefix,
+                public_base=args.public_base,
+                bitrate=args.bitrate,
+                skip_upload=args.skip_upload,
+                force=args.force,
+            )
+        except PublishError as exc:
+            raise SystemExit(str(exc)) from exc
+        print(json.dumps(published.as_dict(), ensure_ascii=False, indent=2))
         return 0
 
     config = load_config(args.config)
