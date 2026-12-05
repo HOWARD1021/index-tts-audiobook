@@ -155,7 +155,7 @@ class IndexTTS25Backend:
                     check=True,
                 )
                 print(">> Japanese G2P dependencies installed successfully.")
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - optional bootstrap warns and continues
                 print(f"Warning: Failed to auto-install fugashi/unidic-lite: {exc}")
 
         required_files = [
@@ -179,7 +179,7 @@ class IndexTTS25Backend:
                     local_dir_use_symlinks=False,
                 )
                 print(">> IndexTTS-2.5 weights downloaded successfully.")
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - optional bootstrap warns and continues
                 print(f"Warning: Failed to auto-download checkpoints: {exc}")
 
         import inspect

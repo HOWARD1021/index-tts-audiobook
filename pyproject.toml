@@ -31,3 +31,10 @@ packages = ["audiobook_pipeline"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint.per-file-ignores]
+# render_chapter consumes this lambda synchronously within the same loop iteration.
+"audiobook_pipeline/audition.py" = ["B023"]
